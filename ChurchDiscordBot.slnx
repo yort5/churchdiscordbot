@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/external/" />
+  <Folder Name="/external/DiceFight2026/" />
+  <Folder Name="/external/DiceFight2026/src/">
+    <Project Path="external/DiceFight2026/src/DiceFight.Engine/DiceFight.Engine.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/ChurchDiscordBot.Bots/ChurchDiscordBot.Bots.csproj" />
+    <Project Path="src/ChurchDiscordBot.DiceMasters/ChurchDiscordBot.DiceMasters.csproj" />
+    <Project Path="src/ChurchDiscordBot.Verify/ChurchDiscordBot.Verify.csproj" />
+    <Project Path="src/ChurchDiscordBot.Worker/ChurchDiscordBot.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ChurchDiscordBot.Tests/ChurchDiscordBot.Tests.csproj" />
+  </Folder>
+</Solution>

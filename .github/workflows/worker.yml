@@ -1,0 +1,48 @@
+# Tests everything, then publishes the bots' image (the Worker) for the VM,
+# which pulls ghcr.io/<owner>/churchdiscordbot-worker:latest every few
+# minutes (deploy/README.md). The verify service is built separately, by a
+# Cloud Build trigger on src/ChurchDiscordBot.Verify/Dockerfile.
+name: Test and publish the bots
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test ChurchDiscordBot.slnx
+
+  publish-worker:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/ChurchDiscordBot.Worker/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/churchdiscordbot-worker:latest
+            ghcr.io/${{ github.repository_owner }}/churchdiscordbot-worker:${{ github.sha }}
