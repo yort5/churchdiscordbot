@@ -1,5 +1,5 @@
 # The "Verify with Discord" page, for its own small Cloud Run service. Build
-# from the repo root (it doesn't need the Dice Kingdom submodule):
+# from the repo root:
 #   docker build -f src/ChurchDiscordBot.Verify/Dockerfile -t churchdiscordbot-verify .
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src

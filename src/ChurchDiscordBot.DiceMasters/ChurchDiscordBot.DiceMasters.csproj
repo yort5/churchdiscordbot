@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- /card and /team read Dice Kingdom's Dice Masters card data, from the
-       external/DiceFight2026 submodule (git submodule update, with init) -->
   <ItemGroup>
     <ProjectReference Include="..\ChurchDiscordBot.Bots\ChurchDiscordBot.Bots.csproj" />
-    <ProjectReference Include="..\..\external\DiceFight2026\src\DiceFight.Engine\DiceFight.Engine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Data\DiceMastersCards.json" LogicalName="DiceMastersCards.json" />
   </ItemGroup>
 
 </Project>

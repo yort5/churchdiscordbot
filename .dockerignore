@@ -7,8 +7,3 @@
 **/*.*proj.user
 **/.env
 **/secrets*.json
-external/DiceFight2026/web
-external/DiceFight2026/v3
-external/DiceFight2026/game-records
-external/DiceFight2026/tools
-external/DiceFight2026/scripts

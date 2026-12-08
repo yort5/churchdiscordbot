@@ -1,7 +1,4 @@
 using System.Text;
-using DiceFight.Engine.Data;
-using DiceFight.Engine.Model;
-using DiceFight.Engine.TeamBuilding;
 using Discord;
 using Discord.WebSocket;
 using ChurchDiscordBot.Bots;
@@ -11,16 +8,15 @@ namespace ChurchDiscordBot.DiceMasters;
 // "dicemasters": /card lookup and /team link preview over the Dice Masters
 // catalog - the original bot's two commands (2026-08-05), unchanged since
 // they moved here from DiscordBotService (2026-11-02), and into this repo
-// (2026-12-08). The card data is Dice Kingdom's engine (external/DiceFight2026,
-// a submodule); see its DESIGN_LOG.md
-// for what was left out of the port from the community bot.
+// (2026-12-08) with a snapshot of the cards (DiceMastersCards). DiceFight2026's
+// DESIGN_LOG.md says what was left out of the port from the community bot.
 public sealed class DiceMastersFeature : IBotFeature
 {
     public const string FeatureId = "dicemasters";
     private const string CardCommandName = "card";
     private const string TeamCommandName = "team";
 
-    private readonly Lazy<IReadOnlyDictionary<string, CardDef>> _catalog = new(SampleCards.BuildCatalog);
+    private readonly Lazy<IReadOnlyDictionary<string, DiceMastersCard>> _catalog = new(DiceMastersCards.Load);
 
     public string Id => FeatureId;
 
@@ -49,7 +45,7 @@ public sealed class DiceMastersFeature : IBotFeature
         var query = (string)command.Data.Options.First(o => o.Name == "query").Value;
         var catalog = _catalog.Value;
 
-        if (catalog.TryGetValue(query.Trim().ToUpperInvariant(), out var exactMatch))
+        if (catalog.TryGetValue(query.Trim(), out var exactMatch))
         {
             await command.RespondAsync(embed: BuildCardEmbed(exactMatch));
             return;
@@ -76,22 +72,14 @@ public sealed class DiceMastersFeature : IBotFeature
         }
     }
 
-    private static Embed BuildCardEmbed(CardDef card)
-    {
-        var builder = new EmbedBuilder()
+    public static Embed BuildCardEmbed(DiceMastersCard card) =>
+        new EmbedBuilder()
             .WithTitle(card.Name)
             .WithDescription(card.Subtitle)
             .AddField("Type", card.Type, inline: true)
-            .AddField("Cost", card.PurchaseCost, inline: true)
-            .AddField("Ability", string.IsNullOrWhiteSpace(card.RawText) ? "(no ability text)" : card.RawText);
-
-        if (!card.IsImplemented)
-        {
-            builder.WithFooter("Catalog/lookup only - this card's ability isn't simulated in the digital game yet.");
-        }
-
-        return builder.Build();
-    }
+            .AddField("Cost", card.Cost, inline: true)
+            .AddField("Ability", string.IsNullOrWhiteSpace(card.Text) ? "(no ability text)" : card.Text)
+            .Build();
 
     private async Task HandleTeamCommandAsync(SocketSlashCommand command)
     {

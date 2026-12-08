@@ -108,11 +108,10 @@ Implement `IBotFeature` (`BotFeature.cs`) in `Features/`, register it in
 | Path | What |
 |---|---|
 | `src/ChurchDiscordBot.Bots` | The bots: hosting (`BotHost`, `DiscordBots.cs`), storage (`BotDataStore.cs`), and the features (`Features/`) |
-| `src/ChurchDiscordBot.DiceMasters` | `/card` and `/team`, which read the Dice Masters cards from Dice Kingdom's engine |
+| `src/ChurchDiscordBot.DiceMasters` | `/card` and `/team`, with a snapshot of the Dice Masters cards (`Data/DiceMastersCards.json`) |
 | `src/ChurchDiscordBot.Worker` | The program the VM runs (all the bots) |
 | `src/ChurchDiscordBot.Verify` | The "Verify with Discord" page (Cloud Run) |
 | `tests/ChurchDiscordBot.Tests` | `dotnet test ChurchDiscordBot.slnx` |
-| `external/DiceFight2026` | [Dice Kingdom](https://github.com/yort5/DiceFight2026), a git submodule, for its card data. After cloning: `git submodule update --init`. To take newer cards: `git -C external/DiceFight2026 pull origin main`, then commit. |
 
 These moved here from Dice Kingdom's repo on 2026-12-08, where they had
 lived since 2026-11-02 to share its hosting. Their history up to then is in

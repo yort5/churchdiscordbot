@@ -506,4 +506,19 @@ public class DiscordBotsTests
         Assert.Contains(requests, r => r.Contains("/upload/storage/v1/b/my-bucket/o?uploadType=media&name=discord%2Fmembers%2F1.json&ifGenerationMatch=0"));
         Assert.Single(requests, r => r.Contains("metadata.google.internal")); // the token is reused
     }
+
+    [Fact]
+    public void The_Dice_Masters_Snapshot_Has_The_Cards_And_Team_Links_Resolve_To_Them()
+    {
+        var cards = DiceMastersCards.Load();
+        Assert.True(cards.Count > 4000);
+        var colossus = cards["10avxop"]; // ids ignore case
+        Assert.Equal(("Colossus", "Phoenix Force", "Character", 8), (colossus.Name, colossus.Subtitle, colossus.Type, colossus.Cost));
+        Assert.Equal("Colossus", DiceMastersFeature.BuildCardEmbed(colossus).Title);
+
+        // An old community Teambuilder link: "18msw" is the 18th card in MSW.
+        var team = TeamLinkCodec.Decode("https://example.com/teambuilder?cards=2x18msw;3xMSW001");
+        Assert.Equal([("MSW018", 2), ("MSW001", 3)], team);
+        Assert.All(team, entry => Assert.True(cards.ContainsKey(entry.CardId), entry.CardId));
+    }
 }
