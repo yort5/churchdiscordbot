@@ -1,6 +1,8 @@
-# The "Verify with Discord" page, for its own small Cloud Run service. Build
-# from the repo root:
-#   docker build -f src/ChurchDiscordBot.Verify/Dockerfile -t churchdiscordbot-verify .
+# The "Verify with Discord" page (src/ChurchDiscordBot.Verify), for its own
+# small Cloud Run service. It's the repo's top-level Dockerfile so Cloud Run's
+# "continuously deploy from a repository" works with its default settings.
+# The bots themselves are built from src/ChurchDiscordBot.Worker/Dockerfile.
+#   docker build -t churchdiscordbot-verify .
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY Directory.Build.props ./

@@ -13,21 +13,53 @@ Secrets go in settings on the VM and in Cloud Run, never in this repo.
 
 ## 1. A bucket
 
-Cloud Storage → **Create bucket**, e.g. `churchdiscordbot-data`. Pick a single region in the US (us-central1 is fine) and Standard storage. Leave the rest as is.
+Cloud Storage → **Create bucket**, e.g. `barnabasbot-data`: a single region
+in the US (us-central1), Standard storage, the rest as it comes.
 
 ## 2. The verify service (Cloud Run)
 
-1. Cloud Run → **Deploy container** → **Service** → **Continuously deploy from a repository** → set up Cloud Build with GitHub, repository `yort5/churchdiscordbot`, branch `^main$`, build type **Dockerfile**, source location `/src/ChurchDiscordBot.Verify/Dockerfile`.
-2. Name it e.g. `churchdiscordbot-verify`, choose region us-central1, and **Allow unauthenticated invocations**.
-3. Billing: **request-based**. Minimum instances: **0**.
-4. Under Security, pick a **service account** for it, e.g. a new `churchdiscordbot@…`. On the bucket (bucket → Permissions → Grant access), give that account **Storage Object User**.
-5. Variables (under Containers → Variables & Secrets):
-   - `Storage__Bucket` = the bucket name
-   - `DiscordBots__church__Token` = Barnabas's bot token
-   - `DiscordBots__church__ClientSecret` = Barnabas's OAuth2 client secret
-   - `DiscordBots__church__Members__VerifiedRoleId` = the Verified role's id
-   - `DiscordBots__church__PublicUrl` = this service's own URL, e.g. `https://churchdiscordbot-verify-….run.app`. You'll only know it after the first deploy; add it then and redeploy.
-6. Check it: opening `<its URL>/` shows "Church Discord bot - verify service."
+**Connect the repo and build settings**
+
+1. Cloud Run → **Deploy container** → **Service**.
+2. Choose **Continuously deploy from a repository (source or function)** →
+   **Set up with Cloud Build**.
+3. Repository provider **GitHub**. If `yort5/churchdiscordbot` isn't in the
+   Repository list: **Manage connected repositories** (1st gen, like
+   DiceFight2026) → it opens GitHub's *Google Cloud Build* app → under
+   Repository access add `churchdiscordbot` → Save → back in Google Cloud,
+   pick it. Tick the box under it → **Next**.
+4. Build configuration: Branch `^main$`, Build type **Dockerfile**, Source
+   location `/Dockerfile` (the default) → **Save**.
+
+**The service's settings** (same page, below)
+
+5. Service name `barnabasbot-verify`, region **us-central1**.
+6. Authentication: **Allow public access** (unauthenticated) - it's a page
+   people open from Discord.
+7. Billing **Request-based**; scaling: minimum instances **0**, maximum **1**.
+8. Open **Containers, Volumes, Networking, Security**:
+   - **Variables & Secrets** tab → Add variable for each:
+     - `Storage__Bucket` = `barnabasbot-data`
+     - `DiscordBots__church__Token` = Barnabas's bot token
+     - `DiscordBots__church__ClientSecret` = Barnabas's client secret
+       (Developer Portal → OAuth2 → Client Secret)
+     - `DiscordBots__church__Members__VerifiedRoleId` = the Verified role's id
+   - **Security** tab → Service account → **Create service account**, name
+     it `barnabasbot` (no roles needed here) → Create, and make sure it's
+     selected.
+9. **Create.** The first build takes a few minutes; Cloud Build → History
+   shows it if anything fails.
+
+**Afterwards**
+
+10. Copy the service's URL from the top of its page
+    (`https://barnabasbot-verify-….run.app`). **Edit & deploy new revision**
+    → Variables & Secrets → add `DiscordBots__church__PublicUrl` = that URL →
+    **Deploy**.
+11. Let it use the bucket: Cloud Storage → `barnabasbot-data` →
+    **Permissions** → **Grant access** → New principals: the `barnabasbot@…`
+    service account's email → Role **Storage Object User** → Save.
+12. Check: opening the URL shows "Church Discord bot - verify service."
 
 ## 3. Discord Developer Portal (Barnabas's app → OAuth2)
 
@@ -40,7 +72,7 @@ Cloud Storage → **Create bucket**, e.g. `churchdiscordbot-data`. Pick a single
    - Region **us-central1**, us-west1 or us-east1. Only those get the free e2-micro.
    - Machine type: **e2-micro**.
    - Boot disk: **Debian 12**, **Standard persistent disk**, 30 GB. Free up to 30 GB, but only on the *standard* disk type.
-   - Identity and API access: the same **service account** as the verify service, and access scopes **Allow full access to all Cloud APIs**. The default scopes only allow *reading* storage, and the bots need to write.
+   - Identity and API access: the same **service account** as the verify service (`barnabasbot`), and access scopes **Allow full access to all Cloud APIs**. The default scopes only allow *reading* storage, and the bots need to write.
    - No firewall changes: the bots only connect out, so nothing needs to reach the VM.
 2. Once it's running, click **SSH** and run:
    ```
@@ -48,7 +80,7 @@ Cloud Storage → **Create bucket**, e.g. `churchdiscordbot-data`. Pick a single
    ```
    This installs Docker and the bots' service, plus a timer that installs each new version within about five minutes of GitHub publishing it.
 3. Fill in the settings: `sudo nano /etc/churchdiscordbot/bot.env`. Use one `NAME=value` per line, with no quotes:
-   - `Storage__Bucket`: the bucket name
+   - `Storage__Bucket`: `barnabasbot-data`
    - `ANTHROPIC_API_KEY`: for photo scans
    - `DiscordBots__church__Token`, `DiscordBots__church__ClientSecret`, and `DiscordBots__church__PublicUrl` (the verify service's URL)
    - `DiscordBots__church__Members__VerifiedRoleId` and `DiscordBots__church__Members__ManagerRoleIds__0` (`__1`, … for more roles)

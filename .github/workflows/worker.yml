@@ -1,7 +1,7 @@
 # Tests everything, then publishes the bots' image (the Worker) for the VM,
 # which pulls ghcr.io/<owner>/churchdiscordbot-worker:latest every few
-# minutes (deploy/README.md). The verify service is built separately, by a
-# Cloud Build trigger on src/ChurchDiscordBot.Verify/Dockerfile.
+# minutes (deploy/README.md). The verify service is built separately, by
+# Cloud Run's Cloud Build trigger on the top-level Dockerfile.
 name: Test and publish the bots
 
 on:
