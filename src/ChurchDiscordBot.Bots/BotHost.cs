@@ -121,7 +121,7 @@ public sealed class BotHost
             else
                 await Client.BulkOverwriteGlobalApplicationCommandsAsync(all);
             _logger.LogInformation("Bot {Bot}: registered {Commands} ({Where})", Context.Name,
-                string.Join(", ", _byCommand.Keys.Select(c => "/" + c)), _options.DevGuildId is { } g ? $"guild {g}" : "global");
+                string.Join(", ", _commands.Select(c => c is SlashCommandProperties ? "/" + c.Name.Value : $"\"{c.Name.Value}\" (menu)")), _options.DevGuildId is { } g ? $"guild {g}" : "global");
         }
         catch (Exception ex)
         {
