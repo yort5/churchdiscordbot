@@ -76,14 +76,10 @@ public sealed class DiceMastersFeature : IBotFeature
         }
     }
 
-    // The text option by its name - or, from an older registration of the
-    // command whose option had another name, the first text option there is.
-    private static string? TextOption(SocketSlashCommand command, string name)
-    {
-        var option = command.Data.Options.FirstOrDefault(o => o.Name == name)
-            ?? command.Data.Options.FirstOrDefault(o => o.Value is string);
-        return option?.Value is string { Length: > 0 } text ? text : null;
-    }
+    // The text option of that name, if it was given. (Commands left over from
+    // older versions are removed at startup - BotHost - not supported here.)
+    private static string? TextOption(SocketSlashCommand command, string name) =>
+        command.Data.Options.FirstOrDefault(o => o.Name == name)?.Value is string { Length: > 0 } text ? text : null;
 
     public static Embed BuildCardEmbed(DiceMastersCard card) =>
         new EmbedBuilder()
