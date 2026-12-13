@@ -1,134 +1,439 @@
+using System.Collections.Concurrent;
 using System.Text;
+using ChurchDiscordBot.Bots;
+using ChurchDiscordBot.Bots.Features;
 using Discord;
 using Discord.WebSocket;
-using ChurchDiscordBot.Bots;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace ChurchDiscordBot.DiceMasters;
 
-// "dicemasters": /card lookup and /team link preview over the Dice Masters
-// catalog - the original bot's two commands (2026-08-05), unchanged since
-// they moved here from DiscordBotService (2026-11-02), and into this repo
-// (2026-12-08) with a snapshot of the cards (DiceMastersCards). DiceFight2026's
-// DESIGN_LOG.md says what was left out of the port from the community bot.
-public sealed class DiceMastersFeature : IBotFeature
+// "dicemasters": Dice Masters cards, from the community's Google Sheet
+// (DiceMastersCatalog).
+//
+//   /card query          a card by id ("IG058", "58ig") or name
+//   /team link           the roster of a Team Builder link
+//   /scan-cards photo    Claude reads the cards in a photo, matched to the
+//                        sheet; then a comma-separated list of ids, a Team
+//                        Builder link, or each card in full - their choice
+//   "Find Dice Masters cards" in a message's Apps menu: the same, for its photos
+//
+//   "DiceMasters": { "TeamBuilderUrl": "https://rollinthunder.xyz/teambuilder/", "ScanDailyLimit": 10 }
+//
+// /card and /team date from the original bot (2026-08-05, ported from the
+// community bot - DiceFight2026's DESIGN_LOG.md); the bot moved here on
+// 2026-12-08, and the photo scan came 2026-12-13. Scans need the Claude API
+// key (ClaudeVision), and count against the same daily allowance as the
+// board-game scans.
+public sealed class DiceMastersFeature(
+    DiceMastersCatalog catalog,
+    ICardPhotoReader reader,
+    GamePhotoScans allowance,
+    IHttpClientFactory http) : IBotFeature
 {
     public const string FeatureId = "dicemasters";
-    private const string CardCommandName = "card";
-    private const string TeamCommandName = "team";
+    private const string CardCommand = "card";
+    private const string TeamCommand = "team";
+    public const string ScanCommand = "scan-cards";
+    public const string ScanMenu = "Find Dice Masters cards";
+    public const string DefaultTeamBuilderUrl = "https://rollinthunder.xyz/teambuilder/";
 
-    private readonly Lazy<IReadOnlyDictionary<string, DiceMastersCard>> _catalog = new(DiceMastersCards.Load);
+    public sealed class Settings
+    {
+        public string TeamBuilderUrl { get; set; } = DefaultTeamBuilderUrl;
+        // Photo scans a member can run a day (each is a paid Claude call); 0: no limit.
+        public int ScanDailyLimit { get; set; } = 10;
+    }
+
+    private static Settings Read(BotContext bot) => bot.Settings.GetSection("DiceMasters").Get<Settings>() ?? new Settings();
+
+    // A scan's cards, kept a day so its buttons keep working.
+    public sealed record CardScan(string Id, ulong UserId, IReadOnlyList<CardMatch> Matches, IReadOnlyList<string> Unreadable,
+        string? Note, string? TeamName, DateTimeOffset Expires)
+    {
+        // Matches (by index) the person said are the promo / alt-art printing.
+        public HashSet<int> AsPromo { get; } = [];
+
+        // The cards found, each as the person says it is.
+        public IReadOnlyList<(CardMatch Match, DiceMastersCard Card, int Index)> Found
+        {
+            get
+            {
+                lock (AsPromo)
+                    return Matches.Select((m, i) => (m, i)).Where(x => x.m.Card is not null)
+                        .Select(x => (x.m, AsPromo.Contains(x.i) && x.m.Promos.Count > 0 ? x.m.Promos[0] : x.m.Card!, x.i))
+                        .ToList();
+            }
+        }
+    }
+
+    private readonly ConcurrentDictionary<string, CardScan> _scans = new();
 
     public string Id => FeatureId;
 
     public IReadOnlyList<SlashCommandProperties> BuildCommands(BotContext bot) =>
     [
         new SlashCommandBuilder()
-            .WithName(CardCommandName)
+            .WithName(CardCommand)
             .WithDescription("Look up a Dice Masters card")
-            .AddOption("query", ApplicationCommandOptionType.String, "Card id (e.g. MSW018) or name", isRequired: true)
+            .AddOption("query", ApplicationCommandOptionType.String, "Card id (e.g. IG058 or 58ig) or name", isRequired: true)
             .Build(),
         new SlashCommandBuilder()
-            .WithName(TeamCommandName)
-            .WithDescription("Preview a Teambuilder link's roster")
-            .AddOption("link", ApplicationCommandOptionType.String, "A teambuilder.dicefight.app (or old Teambuilder) link", isRequired: true)
+            .WithName(TeamCommand)
+            .WithDescription("Show the cards in a Team Builder link")
+            .AddOption("link", ApplicationCommandOptionType.String, "A Team Builder link (e.g. rollinthunder.xyz/teambuilder)", isRequired: true)
             .Build(),
+        new SlashCommandBuilder()
+            .WithName(ScanCommand)
+            .WithDescription("Find the Dice Masters cards in a photo")
+            .AddOption("photo", ApplicationCommandOptionType.Attachment, "A photo of the cards - one, a binder page, a team", isRequired: true)
+            .AddOption("team_name", ApplicationCommandOptionType.String, "A name for the Team Builder link", isRequired: false)
+            .Build(),
+    ];
+
+    public IReadOnlyList<MessageCommandProperties> BuildMessageCommands(BotContext bot) =>
+    [
+        new MessageCommandBuilder().WithName(ScanMenu).Build(),
     ];
 
     public Task HandleAsync(SocketSlashCommand command, BotContext bot) => command.Data.Name switch
     {
-        CardCommandName => HandleCardCommandAsync(command),
-        TeamCommandName => HandleTeamCommandAsync(command),
+        CardCommand => CardAsync(command),
+        TeamCommand => TeamAsync(command),
+        ScanCommand => ScanAsync(command,
+            command.Data.Options.FirstOrDefault(o => o.Name == "photo")?.Value is IAttachment photo ? [photo] : [],
+            TextOption(command, "team_name"), bot),
         _ => Task.CompletedTask,
     };
-    private async Task HandleCardCommandAsync(SocketSlashCommand command)
-    {
-        if (TextOption(command, "query") is not { } query)
-        {
-            await command.RespondAsync("Type a card id or name after `/card`, e.g. `/card colossus`.", ephemeral: true);
-            return;
-        }
-        var catalog = _catalog.Value;
 
-        if (catalog.TryGetValue(query.Trim(), out var exactMatch))
-        {
-            await command.RespondAsync(embed: BuildCardEmbed(exactMatch));
-            return;
-        }
-
-        var nameMatches = catalog.Values
-            .Where(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Take(6)
-            .ToList();
-
-        switch (nameMatches.Count)
-        {
-            case 0:
-                await command.RespondAsync($"No card found matching \"{query}\".", ephemeral: true);
-                break;
-            case 1:
-                await command.RespondAsync(embed: BuildCardEmbed(nameMatches[0]));
-                break;
-            default:
-                var names = string.Join('\n', nameMatches.Take(5).Select(c => $"- {c.Name} (`{c.Id}`)"));
-                var more = nameMatches.Count > 5 ? "\n(and more - try a more specific query)" : "";
-                await command.RespondAsync($"Multiple cards match \"{query}\":\n{names}{more}", ephemeral: true);
-                break;
-        }
-    }
+    public Task MessageCommandAsync(SocketMessageCommand command, BotContext bot) =>
+        ScanAsync(command, command.Data.Message.Attachments, null, bot);
 
     // The text option of that name, if it was given. (Commands left over from
     // older versions are removed at startup - BotHost - not supported here.)
     private static string? TextOption(SocketSlashCommand command, string name) =>
         command.Data.Options.FirstOrDefault(o => o.Name == name)?.Value is string { Length: > 0 } text ? text : null;
 
-    public static Embed BuildCardEmbed(DiceMastersCard card) =>
-        new EmbedBuilder()
+    // The cards load from the sheet as the bot starts; a command that early waits a moment.
+    private async Task<bool> CardsReadyAsync(SocketInteraction interaction)
+    {
+        if (catalog.Loaded || await catalog.WaitAsync(TimeSpan.FromSeconds(2))) return true;
+        await interaction.RespondAsync("I'm still loading the cards - try again in a minute.", ephemeral: true);
+        return false;
+    }
+
+    // ---- /card ----
+
+    private async Task CardAsync(SocketSlashCommand command)
+    {
+        if (TextOption(command, "query") is not { } query)
+        {
+            await command.RespondAsync("Type a card id or name after `/card`, e.g. `/card colossus`.", ephemeral: true);
+            return;
+        }
+        if (!await CardsReadyAsync(command)) return;
+        if (catalog.Find(query) is { } exact)
+        {
+            await command.RespondAsync(embed: CardEmbed(exact));
+            return;
+        }
+        var typed = CardMatcher.Key(query);
+        var matches = catalog.Cards.Values
+            .Where(c => CardMatcher.Key(c.Name).Contains(typed) || CardMatcher.Key($"{c.Name} {c.Subtitle}").Contains(typed))
+            .OrderBy(c => CardMatcher.Key(c.Name) == typed ? 0 : 1).ThenBy(c => c.Name).ThenBy(c => c.Id)
+            .Take(11)
+            .ToList();
+        switch (matches.Count)
+        {
+            case 0:
+                await command.RespondAsync($"No card found matching \"{query}\".", ephemeral: true);
+                break;
+            case 1:
+                await command.RespondAsync(embed: CardEmbed(matches[0]));
+                break;
+            default:
+                var names = string.Join('\n', matches.Take(10).Select(c => $"- {c.Name} - {c.Subtitle} (`{c.Id}`)"));
+                var more = matches.Count > 10 ? "\n(and more - try a more specific name, or an id)" : "";
+                await command.RespondAsync($"Several cards match \"{query}\":\n{names}{more}", ephemeral: true);
+                break;
+        }
+    }
+
+    // A card in full: everything the sheet has on it.
+    public static Embed CardEmbed(DiceMastersCard card)
+    {
+        var embed = new EmbedBuilder()
             .WithTitle(card.Name)
             .WithDescription(card.Subtitle)
-            .AddField("Type", card.Type, inline: true)
-            .AddField("Cost", card.Cost, inline: true)
-            .AddField("Ability", string.IsNullOrWhiteSpace(card.Text) ? "(no ability text)" : card.Text)
-            .Build();
+            .WithColor(card.RarityName switch
+            {
+                "Common" => new Color(0x9e9e9e),
+                "Uncommon" => new Color(0x43a047),
+                "Rare" => new Color(0xfdd835),
+                "Super-Rare" => new Color(0xe53935),
+                _ => new Color(0x8e24aa), // promo, chase
+            })
+            .AddField("Id", $"`{card.Id}` ({card.TeamBuilderCode})", inline: true)
+            .AddField("Rarity", card.RarityName.Length > 0 ? card.RarityName : "-", inline: true)
+            .AddField("Cost", card.Cost?.ToString() ?? "-", inline: true)
+            .AddField("Energy", card.Energy, inline: true)
+            .AddField("Affiliation", card.Affiliation, inline: true)
+            .AddField("Set", card.Set, inline: true);
+        if (card.Levels.Count > 0)
+            embed.AddField("Levels (field cost / attack / defense)",
+                string.Join('\n', card.Levels.Select((l, i) => $"Level {i + 1}: {l.Fielding} / {l.Attack}A / {l.Defense}D")));
+        embed.AddField("Ability", string.IsNullOrWhiteSpace(card.Ability) ? "(no ability text)" : Truncate(card.Ability, 1024));
+        if (card.ImageUrl is { } image) embed.WithThumbnailUrl(image);
+        return embed.Build();
+    }
 
-    private async Task HandleTeamCommandAsync(SocketSlashCommand command)
+    // ---- /team ----
+
+    private async Task TeamAsync(SocketSlashCommand command)
     {
         if (TextOption(command, "link") is not { } link)
         {
-            await command.RespondAsync("Paste a Teambuilder link after `/team`.", ephemeral: true);
+            await command.RespondAsync("Paste a Team Builder link after `/team`.", ephemeral: true);
             return;
         }
         var entries = TeamLinkCodec.Decode(link);
-
         if (entries.Count == 0)
         {
-            await command.RespondAsync("Couldn't find a `cards=` parameter in that link.", ephemeral: true);
+            await command.RespondAsync("Couldn't find a `cards=` part in that link.", ephemeral: true);
             return;
         }
-
-        var catalog = _catalog.Value;
+        if (!await CardsReadyAsync(command)) return;
         var lines = new StringBuilder();
         var unresolved = new List<string>();
         var totalDice = 0;
-
-        foreach (var (cardId, count) in entries)
+        foreach (var (code, count) in entries)
         {
-            if (catalog.TryGetValue(cardId, out var card))
+            if (catalog.Find(code) is { } card)
             {
-                lines.AppendLine($"{count}x {card.Name}");
+                lines.AppendLine($"{count}x {card.Name} - {card.Subtitle}");
                 totalDice += count;
             }
             else
-            {
-                unresolved.Add(cardId);
-            }
+                unresolved.Add(code);
         }
-
         lines.AppendLine().Append($"**Total dice:** {totalDice}");
-        if (unresolved.Count > 0)
+        if (unresolved.Count > 0) lines.AppendLine().Append($"Couldn't find: {string.Join(", ", unresolved)}");
+        await command.RespondAsync(lines.ToString());
+    }
+
+    // ---- Photo scans ----
+
+    private async Task ScanAsync(SocketInteraction interaction, IEnumerable<IAttachment> attachments, string? teamName, BotContext bot)
+    {
+        var photos = attachments.Where(Photos.IsPhoto).Take(Photos.MaxPhotos).ToList();
+        if (photos.Count == 0)
         {
-            lines.AppendLine().Append($"Couldn't resolve: {string.Join(", ", unresolved)}");
+            await interaction.RespondAsync("There's no photo there to look at.", ephemeral: true);
+            return;
+        }
+        if (!reader.Configured)
+        {
+            await interaction.RespondAsync("Photo scanning isn't set up yet - the bot needs a Claude API key.", ephemeral: true);
+            return;
+        }
+        if (!await CardsReadyAsync(interaction)) return;
+        var settings = Read(bot);
+        var user = interaction.User;
+        if (!allowance.TryUse(user.Id, settings.ScanDailyLimit, out var left))
+        {
+            await interaction.RespondAsync($"You've used today's {settings.ScanDailyLimit} photo scans - try again tomorrow.", ephemeral: true);
+            return;
         }
 
-        await command.RespondAsync(lines.ToString());
+        // Claude takes longer than Discord's 3 seconds: "thinking..." first.
+        await interaction.DeferAsync(ephemeral: true);
+        CardPhotoReading reading;
+        try
+        {
+            var images = new List<PhotoImage>();
+            foreach (var photo in photos) images.Add(await Photos.DownloadAsync(http.CreateClient(), photo));
+            reading = await reader.ReadAsync(images);
+        }
+        catch (PhotoScanException ex)
+        {
+            allowance.GiveBack(user.Id);
+            await interaction.FollowupAsync(ex.Message, ephemeral: true);
+            return;
+        }
+        catch (Exception ex)
+        {
+            allowance.GiveBack(user.Id);
+            bot.Logger.LogError(ex, "Bot {Bot}: card photo scan failed", bot.Name);
+            await interaction.FollowupAsync("Couldn't read that photo just now - try again in a bit.", ephemeral: true);
+            return;
+        }
+
+        var scan = Start(user.Id, reading, teamName);
+        var (embed, buttons) = ScanMessage(scan, left);
+        await interaction.FollowupAsync(embed: embed, components: buttons, ephemeral: true);
+    }
+
+    public CardScan Start(ulong userId, CardPhotoReading reading, string? teamName)
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (id, old) in _scans)
+            if (old.Expires <= now) _scans.TryRemove(id, out _);
+        var cards = catalog.Cards;
+        var scan = new CardScan(Guid.NewGuid().ToString("N")[..12], userId,
+            reading.Cards.Select(seen => CardMatcher.Match(seen, cards)).ToList(),
+            reading.Unreadable, reading.Note, teamName, now + GamePhotoScans.Lifetime);
+        _scans[scan.Id] = scan;
+        return scan;
+    }
+
+    // What the scan found, and the three ways to have it.
+    public static (Embed Embed, MessageComponent Buttons) ScanMessage(CardScan scan, int? scansLeft)
+    {
+        var found = scan.Found;
+        var lines = found.Select(f =>
+        {
+            var (m, card, _) = f;
+            var line = $"• **{card.Name}** - {card.Subtitle} `{card.Id}`";
+            if (card.Set == "PROMO" && m.Card!.Set != "PROMO") line += " (promo)";
+            if (m.Seen.Dice > 0) line += $" ×{m.Seen.Dice}";
+            if (!m.Sure)
+                line += m.Others.Count > 0 ? $" *(not sure - or {string.Join(", ", m.Others.Select(o => $"`{o.Id}`"))})*" : " *(not sure)*";
+            return line;
+        }).ToList();
+        var embed = new EmbedBuilder()
+            .WithTitle(found.Count == 0 ? "No Dice Masters cards found" : $"Dice Masters cards in your photo ({found.Count})")
+            .WithDescription(found.Count == 0 ? (scan.Note ?? "Claude couldn't find any cards it could match.") : Fit(lines, 3800));
+        var unmatched = scan.Matches.Where(m => m.Card is null)
+            .Select(m => $"• {m.Seen.Name}{(m.Seen.Subtitle.Length > 0 ? " - " + m.Seen.Subtitle : "")} (as read)")
+            .Concat(scan.Unreadable.Select(u => "• " + u))
+            .ToList();
+        if (unmatched.Count > 0) embed.AddField("Couldn't match", Fit(unmatched, 1000));
+        var footer = new List<string>();
+        if (found.Count > 0 && scan.Note is { } note) footer.Add(note);
+        if (found.Count > 0) footer.Add("Pick how you'd like them below.");
+        if (scansLeft is { } n and < int.MaxValue) footer.Add($"{n} scan{(n == 1 ? "" : "s")} left today.");
+        if (footer.Count > 0) embed.WithFooter(Truncate(string.Join(" ", footer), 2000));
+
+        var buttons = new ComponentBuilder();
+        // Cards that also have a promo printing: the photo can't be trusted to
+        // tell alt art or foil apart, so ask. The menu shows what's chosen.
+        var withPromos = found.Where(f => f.Match.Promos.Count > 0).Take(25).ToList();
+        if (withPromos.Count > 0)
+        {
+            var menu = new SelectMenuBuilder()
+                .WithCustomId($"{ScanCommand}:promo:{scan.Id}")
+                .WithPlaceholder("Any of these the promo / alt-art version?")
+                .WithMinValues(0)
+                .WithMaxValues(withPromos.Count);
+            foreach (var (m, card, i) in withPromos)
+                menu.AddOption(Truncate($"{m.Card!.Name} - {m.Card.Subtitle}", 100), i.ToString(),
+                    Truncate($"Promo version: {m.Promos[0].Id}", 100), isDefault: card.Set == "PROMO");
+            buttons.WithSelectMenu(menu, row: 0);
+        }
+        var row = withPromos.Count > 0 ? 1 : 0;
+        if (found.Count > 0)
+            buttons.WithButton("Comma-separated list", $"{ScanCommand}:csv:{scan.Id}", ButtonStyle.Secondary, row: row)
+                .WithButton("Team Builder link", $"{ScanCommand}:link:{scan.Id}", ButtonStyle.Primary, row: row)
+                .WithButton("Card details", $"{ScanCommand}:cards:{scan.Id}", ButtonStyle.Secondary, row: row);
+        return (embed.Build(), buttons.Build());
+    }
+
+    public async Task ButtonAsync(SocketMessageComponent button, BotContext bot)
+    {
+        if (button.Data.CustomId.Split(':') is not [_, var kind, var scanId]) return;
+        if (!_scans.TryGetValue(scanId, out var scan) || scan.UserId != button.User.Id || scan.Expires <= DateTimeOffset.UtcNow)
+        {
+            await button.RespondAsync("That scan has expired - scan the photo again.", ephemeral: true);
+            return;
+        }
+        var found = scan.Found;
+        switch (kind)
+        {
+            case "csv":
+                await button.RespondAsync($"```\n{CommaList(found)}\n```", ephemeral: true);
+                break;
+            case "link":
+                var link = TeamLinkCodec.Link(Read(bot).TeamBuilderUrl, Team(found), scan.TeamName);
+                var counted = found.Any(f => f.Match.Seen.Dice > 0);
+                await button.RespondAsync(
+                    $"[Open in the Team Builder]({link})\n```\n{link}\n```" +
+                    (counted ? "Dice counts are the dice in the photo (1 where there were none) - " : "Each card has 1 die - ") +
+                    "change them in the Team Builder.", ephemeral: true);
+                break;
+            case "cards":
+                var embeds = found.Select(f => CardEmbed(f.Card)).ToList();
+                for (var i = 0; i < embeds.Count; i += 10)
+                {
+                    var batch = embeds.Skip(i).Take(10).ToArray();
+                    if (i == 0) await button.RespondAsync(embeds: batch, ephemeral: true);
+                    else await button.FollowupAsync(embeds: batch, ephemeral: true);
+                }
+                break;
+        }
+    }
+
+    // The promo / alt-art menu: which cards are the promo printing.
+    public async Task SelectMenuAsync(SocketMessageComponent menu, BotContext bot)
+    {
+        if (menu.Data.CustomId.Split(':') is not [_, "promo", var scanId]) return;
+        if (!_scans.TryGetValue(scanId, out var scan) || scan.UserId != menu.User.Id || scan.Expires <= DateTimeOffset.UtcNow)
+        {
+            await menu.RespondAsync("That scan has expired - scan the photo again.", ephemeral: true);
+            return;
+        }
+        lock (scan.AsPromo)
+        {
+            scan.AsPromo.Clear();
+            foreach (var value in menu.Data.Values)
+                if (int.TryParse(value, out var i)) scan.AsPromo.Add(i);
+        }
+        var (embed, components) = ScanMessage(scan, null);
+        await menu.UpdateAsync(m =>
+        {
+            m.Embed = embed;
+            m.Components = components;
+        });
+    }
+
+    // The ids, once each, in the order they were found.
+    public static string CommaList(IEnumerable<(CardMatch Match, DiceMastersCard Card, int Index)> found) =>
+        string.Join(",", found.Select(f => f.Card.Id).Distinct(StringComparer.OrdinalIgnoreCase));
+
+    // Each card once, with the dice seen with it (1 if none).
+    public static IEnumerable<(DiceMastersCard Card, int Count)> Team(IEnumerable<(CardMatch Match, DiceMastersCard Card, int Index)> found) =>
+        found.GroupBy(f => f.Card.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (g.First().Card, Math.Max(1, g.Sum(f => f.Match.Seen.Dice))));
+
+    private static string Truncate(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
+
+    private static string Fit(IReadOnlyList<string> lines, int max)
+    {
+        var text = new StringBuilder();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (text.Length + lines[i].Length + 20 > max)
+            {
+                text.Append($"...and {lines.Count - i} more");
+                break;
+            }
+            text.AppendLine(lines[i]);
+        }
+        return text.ToString();
+    }
+}
+
+public static class DiceMastersRegistration
+{
+    // The Dice Masters feature and what it needs (after AddDiscordBots).
+    public static IServiceCollection AddDiceMasters(this IServiceCollection services)
+    {
+        services.AddSingleton<DiceMastersCatalog>();
+        services.AddHostedService<DiceMastersCatalogLoader>();
+        services.AddSingleton<ICardPhotoReader, ClaudeCardPhotoReader>();
+        services.AddSingleton<IBotFeature, DiceMastersFeature>();
+        return services;
     }
 }

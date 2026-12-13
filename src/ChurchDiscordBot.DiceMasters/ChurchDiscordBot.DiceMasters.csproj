@@ -4,8 +4,4 @@
     <ProjectReference Include="..\ChurchDiscordBot.Bots\ChurchDiscordBot.Bots.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <EmbeddedResource Include="Data\DiceMastersCards.json" LogicalName="DiceMastersCards.json" />
-  </ItemGroup>
-
 </Project>

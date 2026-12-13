@@ -40,7 +40,9 @@ public static partial class TeamLinkCodec
     }
 
     // Accepts either a full URL or a bare query string; reads the "cards"
-    // param either way. Malformed entries are skipped, not thrown on.
+    // param either way. Malformed entries are skipped, not thrown on. Each
+    // card comes back as written in the link ("58ig", or an id like
+    // "IG058") - DiceMastersCatalog.Find takes either.
     public static IReadOnlyList<(string CardId, int Count)> Decode(string urlOrQuery)
     {
         var raw = ExtractCardsParam(urlOrQuery);
@@ -64,14 +66,19 @@ public static partial class TeamLinkCodec
                 continue;
             }
 
-            team.Add((ToOurId(match.Groups[2].Value), count));
+            team.Add((match.Groups[2].Value, count));
         }
 
         return team;
     }
 
-    public static string Encode(IReadOnlyList<(string CardId, int Count)> team) =>
-        string.Join(';', team.Select(entry => $"{entry.Count}x{entry.CardId}"));
+    // A Team Builder link: <base>?view&cards=3x58ig;1x27dps&name=... - the
+    // format rollinthunder.xyz/teambuilder (and the older tools) read.
+    public static string Link(string baseUrl, IEnumerable<(DiceMastersCard Card, int Count)> team, string? name)
+    {
+        var link = $"{baseUrl}?view&cards={string.Join(';', team.Select(e => $"{e.Count}x{e.Card.TeamBuilderCode}"))}";
+        return string.IsNullOrWhiteSpace(name) ? link : $"{link}&name={Uri.EscapeDataString(name.Trim())}";
+    }
 
     // No dependency on System.Web/ASP.NET Core query-string helpers here -
     // this is a plain class library, and the "cards" value never contains

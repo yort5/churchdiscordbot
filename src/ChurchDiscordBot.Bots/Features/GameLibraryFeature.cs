@@ -35,12 +35,6 @@ public sealed class GameLibraryFeature(
     public const string FeatureId = "game-library";
     private const string CommandName = "games";
     public const string ScanMenuName = "Find board games";
-    // What Claude sees at most: its high-resolution limit on the long edge,
-    // and 5 MB a photo. A message can carry up to 10 photos; 4 is plenty.
-    private const int MaxEdge = 2576;
-    private const int MaxBytes = 5 * 1024 * 1024;
-    private const int MaxPhotos = 4;
-    private static readonly string[] PhotoTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
     public sealed class Settings
     {
@@ -209,7 +203,7 @@ public sealed class GameLibraryFeature(
 
     private async Task ScanAsync(SocketInteraction interaction, IEnumerable<IAttachment> attachments, BotContext bot)
     {
-        var photos = attachments.Where(IsPhoto).Take(MaxPhotos).ToList();
+        var photos = attachments.Where(Photos.IsPhoto).Take(Photos.MaxPhotos).ToList();
         if (photos.Count == 0)
         {
             await interaction.RespondAsync("There's no photo there to look at.", ephemeral: true);
@@ -234,7 +228,7 @@ public sealed class GameLibraryFeature(
         try
         {
             var images = new List<PhotoImage>();
-            foreach (var photo in photos) images.Add(await DownloadAsync(photo));
+            foreach (var photo in photos) images.Add(await Photos.DownloadAsync(http.CreateClient(), photo));
             result = await photoReader.ReadAsync(images);
         }
         catch (PhotoScanException ex)
@@ -346,31 +340,6 @@ public sealed class GameLibraryFeature(
                     $"{CommandName}:scanall:{scan.Id}", ButtonStyle.Success, row: 1);
         }
         return (embed.Build(), components.Build());
-    }
-
-    private static bool IsPhoto(IAttachment a) =>
-        a.ContentType is { } type ? type.StartsWith("image/", StringComparison.OrdinalIgnoreCase) : a.Width is not null;
-
-    // The photo, shrunk by Discord's media proxy when it's bigger than Claude
-    // can use (phone photos usually are), so it also fits the 5 MB limit.
-    private async Task<PhotoImage> DownloadAsync(IAttachment photo)
-    {
-        var url = photo.Url;
-        if (photo is { Width: int w, Height: int h } && Math.Max(w, h) > MaxEdge && !string.IsNullOrEmpty(photo.ProxyUrl))
-        {
-            var scale = (double)MaxEdge / Math.Max(w, h);
-            url = $"{photo.ProxyUrl}{(photo.ProxyUrl.Contains('?') ? '&' : '?')}width={(int)(w * scale)}&height={(int)(h * scale)}";
-        }
-        var client = http.CreateClient();
-        using var response = await client.GetAsync(url);
-        response.EnsureSuccessStatusCode();
-        var type = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? photo.ContentType ?? "";
-        if (!PhotoTypes.Contains(type))
-            throw new PhotoScanException($"{photo.Filename} isn't a photo type Claude can read (JPEG, PNG, GIF or WebP).");
-        var data = await response.Content.ReadAsByteArrayAsync();
-        if (data.Length > MaxBytes)
-            throw new PhotoScanException($"{photo.Filename} is too big to send (5 MB at most) - try a smaller photo.");
-        return new PhotoImage(data, type);
     }
 
     public async Task AutocompleteAsync(SocketAutocompleteInteraction interaction, BotContext bot)

@@ -17,7 +17,8 @@ public class DiscordBotsTests
 
     private static IReadOnlyList<IBotFeature> AllFeatures() =>
     [
-        new DiceMastersFeature(),
+        new DiceMastersFeature(new DiceMastersCatalog(new NoHttp(), new MemoryBotDataStore(), NullLogger<DiceMastersCatalog>.Instance),
+            new NoCardReader(), new GamePhotoScans(TimeProvider.System), new NoHttp()),
         new RadioFeature(new NoHttp()),
         new GameLibraryFeature(new GameLibraryStore(new MemoryBotDataStore()), new NoClaude(), new GamePhotoScans(TimeProvider.System), new NoHttp()),
         new MembersFeature(new MemberDirectoryStore(new MemoryBotDataStore()), new VerificationCodes(TimeProvider.System), new NoEmail()),
@@ -27,6 +28,13 @@ public class DiscordBotsTests
     {
         public bool Configured => false;
         public Task<PhotoScan> ReadAsync(IReadOnlyList<PhotoImage> photos, CancellationToken cancel = default) =>
+            throw new InvalidOperationException("No Claude in tests.");
+    }
+
+    private sealed class NoCardReader : ICardPhotoReader
+    {
+        public bool Configured => false;
+        public Task<CardPhotoReading> ReadAsync(IReadOnlyList<PhotoImage> photos, CancellationToken cancel = default) =>
             throw new InvalidOperationException("No Claude in tests.");
     }
 
@@ -67,7 +75,7 @@ public class DiscordBotsTests
         });
         Assert.Equal(["Find board games", "games", "introduce", "verify", "whois"], Host("church", config).Commands.Keys.Order(StringComparer.Ordinal)); // radio has no commands
         Assert.Equal(["Find board games", "games"], Host("boardgames", config).Commands.Keys.Order(StringComparer.Ordinal));
-        Assert.Equal(["card", "team"], Host("dicefight", config).Commands.Keys.Order());
+        Assert.Equal(["Find Dice Masters cards", "card", "scan-cards", "team"], Host("dicefight", config).Commands.Keys.Order(StringComparer.Ordinal));
         Assert.IsType<GameLibraryFeature>(Host("church", config).Commands["games"]);
     }
 
@@ -507,18 +515,4 @@ public class DiscordBotsTests
         Assert.Single(requests, r => r.Contains("metadata.google.internal")); // the token is reused
     }
 
-    [Fact]
-    public void The_Dice_Masters_Snapshot_Has_The_Cards_And_Team_Links_Resolve_To_Them()
-    {
-        var cards = DiceMastersCards.Load();
-        Assert.True(cards.Count > 4000);
-        var colossus = cards["10avxop"]; // ids ignore case
-        Assert.Equal(("Colossus", "Phoenix Force", "Character", 8), (colossus.Name, colossus.Subtitle, colossus.Type, colossus.Cost));
-        Assert.Equal("Colossus", DiceMastersFeature.BuildCardEmbed(colossus).Title);
-
-        // An old community Teambuilder link: "18msw" is the 18th card in MSW.
-        var team = TeamLinkCodec.Decode("https://example.com/teambuilder?cards=2x18msw;3xMSW001");
-        Assert.Equal([("MSW018", 2), ("MSW001", 3)], team);
-        Assert.All(team, entry => Assert.True(cards.ContainsKey(entry.CardId), entry.CardId));
-    }
 }

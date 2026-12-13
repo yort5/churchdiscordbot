@@ -9,5 +9,5 @@ using ChurchDiscordBot.DiceMasters;
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddBotDataStore(builder.Configuration);
 builder.Services.AddDiscordBots();
-builder.Services.AddSingleton<IBotFeature, DiceMastersFeature>();
+builder.Services.AddDiceMasters();
 builder.Build().Run();

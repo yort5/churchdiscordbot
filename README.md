@@ -12,7 +12,7 @@ Cloud Run service.
 
 | Feature id | Commands | What it does |
 |---|---|---|
-| `dicemasters` | `/card`, `/team` | Dice Masters card lookup and Teambuilder link preview |
+| `dicemasters` | `/card`, `/team`, `/scan-cards`, and **Find Dice Masters cards** in a message's Apps menu | Dice Masters cards from the community Google Sheet: look one up, list a Team Builder link's cards, or have Claude find the cards in a photo |
 | `radio` | none | Posts each new song a Live365 station plays to channels (not used now) |
 | `members` | `/introduce`, `/verify`, `/whois` | Members give their real name (set as their nickname) and verify their email by signing in with Discord (or an emailed code), earning a role |
 | `game-library` | `/games add · remove · list · available · borrow · return · mine · sell · unsell · forsale · scan`, and **Find board games** in a message's Apps menu | Board games the members own, to lend and sell; Claude reads the games in a photo |
@@ -103,12 +103,30 @@ Implement `IBotFeature` (`BotFeature.cs`) in `Features/`, register it in
 `DiscordBotsRegistration.AddDiscordBots`, and list its `Id` in a bot's
 `Features`. Read settings from `bot.Settings.GetSection("<YourFeature>")`.
 
+- **dicemasters** - `"DiceMasters": { "TeamBuilderUrl": "https://rollinthunder.xyz/teambuilder/", "ScanDailyLimit": 10 }`.
+  The cards come from the community's Google Sheet of card stats (the
+  source of truth), read when the bot starts - every set tab its `SetInfo`
+  tab lists. A copy is saved in the bucket (`dicemasters/cards.json`) and
+  used if the sheet can't be reached at a start. `/card` finds a card by id
+  (`IG058`), Team Builder code (`58ig`) or name, and shows it in full:
+  rarity, cost, energy, affiliation, level stats, ability, picture.
+  `/scan-cards photo:` (optional `team_name:`) or **Find Dice Masters
+  cards** on a message: Claude copies what's printed on each card, the bot
+  matches it to the sheet (set and number, else name, subtitle and cost;
+  unsure matches are marked with the alternatives), then offers **Comma-
+  separated list** (ids), **Team Builder link** (dice counts from the photo,
+  1 where none) or **Card details**. A card the sheet also has as a promo
+  printing (PROMO tab, number first: `143FUS` for `FUS143` - alt art or
+  foil) is taken as the set card, and a menu asks which ones are the promo
+  version; those then use the promo's id. Scans use the Claude key and count
+  against the same daily allowance as board-game scans.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/ChurchDiscordBot.Bots` | The bots: hosting (`BotHost`, `DiscordBots.cs`), storage (`BotDataStore.cs`), and the features (`Features/`) |
-| `src/ChurchDiscordBot.DiceMasters` | `/card` and `/team`, with a snapshot of the Dice Masters cards (`Data/DiceMastersCards.json`) |
+| `src/ChurchDiscordBot.DiceMasters` | `/card`, `/team` and `/scan-cards`, with the cards read from the Google Sheet (`DiceMastersCards.cs`) |
 | `src/ChurchDiscordBot.Worker` | The program the VM runs (all the bots) |
 | `src/ChurchDiscordBot.Verify` | The "Verify with Discord" page (Cloud Run) |
 | `tests/ChurchDiscordBot.Tests` | `dotnet test ChurchDiscordBot.slnx` |

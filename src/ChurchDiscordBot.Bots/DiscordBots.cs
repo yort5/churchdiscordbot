@@ -48,6 +48,7 @@ public static class DiscordBotsRegistration
         services.AddSingleton<IBotFeature, RadioFeature>();
         services.AddSingleton<IBotFeature, GameLibraryFeature>();
         services.AddSingleton<GameLibraryStore>();
+        services.AddSingleton<ClaudeVision>();
         services.AddSingleton<IBoardGamePhotoReader, ClaudeBoardGamePhotoReader>();
         services.AddSingleton(_ => new GamePhotoScans(TimeProvider.System));
         services.AddSingleton<IBotFeature, MembersFeature>();

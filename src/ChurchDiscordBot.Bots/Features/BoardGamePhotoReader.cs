@@ -1,6 +1,4 @@
 using System.Text.Json;
-using Anthropic;
-using Anthropic.Models.Beta.Messages;
 using Microsoft.Extensions.Configuration;
 
 namespace ChurchDiscordBot.Bots.Features;
@@ -10,17 +8,13 @@ namespace ChurchDiscordBot.Bots.Features;
 // game stack and Claude could figure out which board games they were").
 // Used by /games scan and the "Find board games" message menu.
 //
-//   "Claude": { "Model": "claude-opus-5-5" }
-//
-// The API key is never committed: set ANTHROPIC_API_KEY (or Claude__ApiKey)
-// on the server. With no key, scanning says it isn't set up.
+// Claude is asked through ClaudeVision (PhotoTools.cs), which holds the key
+// and model settings.
 public interface IBoardGamePhotoReader
 {
     bool Configured { get; }
     Task<PhotoScan> ReadAsync(IReadOnlyList<PhotoImage> photos, CancellationToken cancel = default);
 }
-
-public sealed record PhotoImage(byte[] Data, string MediaType);
 
 // Confidence: "high" (the title is clearly legible), "medium" or "low".
 public sealed record SpottedGame(string Title, string Confidence, string Where)
@@ -89,10 +83,8 @@ public sealed record PhotoScan(IReadOnlyList<SpottedGame> Games, IReadOnlyList<s
     };
 }
 
-public sealed class ClaudeBoardGamePhotoReader(IConfiguration configuration) : IBoardGamePhotoReader
+public sealed class ClaudeBoardGamePhotoReader(ClaudeVision vision) : IBoardGamePhotoReader
 {
-    public const string DefaultModel = "claude-opus-5-5";
-
     private const string Instructions = """
         These are photos of board games - a shelf, a stack, a table, a game night.
         List every board game (card games and expansions count) whose box you can see.
@@ -111,42 +103,11 @@ public sealed class ClaudeBoardGamePhotoReader(IConfiguration configuration) : I
         If there are no board games in the photos, return empty lists and say so in the note.
         """;
 
-    private readonly Lazy<AnthropicClient> _client = new(() =>
-        configuration["Claude:ApiKey"] is { Length: > 0 } key ? new AnthropicClient { ApiKey = key } : new AnthropicClient());
-
-    public bool Configured =>
-        !string.IsNullOrWhiteSpace(configuration["Claude:ApiKey"]) ||
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY"));
-
-    private string Model => configuration["Claude:Model"] is { Length: > 0 } model ? model : DefaultModel;
+    public bool Configured => vision.Configured;
 
     public async Task<PhotoScan> ReadAsync(IReadOnlyList<PhotoImage> photos, CancellationToken cancel = default)
     {
-        var content = new List<BetaContentBlockParam>();
-        foreach (var photo in photos)
-            content.Add(new BetaImageBlockParam
-            {
-                Source = new BetaBase64ImageSource { Data = Convert.ToBase64String(photo.Data), MediaType = photo.MediaType },
-            });
-        content.Add(new BetaTextBlockParam { Text = Instructions });
-
-        var response = await _client.Value.Beta.Messages.Create(new MessageCreateParams
-        {
-            Model = Model,
-            MaxTokens = 8000,
-            // Should a request ever be declined, Anthropic retries it on a
-            // model chosen for the reason, in the same call.
-            Betas = ["server-side-fallback-2026-07-01"],
-            Fallbacks = new Default(),
-            OutputConfig = new BetaOutputConfig { Format = new BetaJsonOutputFormat { Schema = PhotoScan.Schema } },
-            Messages = [new BetaUserMessageParam { Content = content }],
-        }, cancel);
-
-        if (response.StopReason == "refusal")
-            throw new PhotoScanException("Claude declined to look at that photo.");
-        if (response.StopReason == "max_tokens")
-            throw new PhotoScanException("That photo had more games than one answer could hold - try a closer photo of part of it.");
-        var text = string.Concat(response.Content.Select(b => b.TryPickText(out var t) ? t.Text : ""));
+        var text = await vision.AskJsonAsync(photos, Instructions, PhotoScan.Schema, cancel);
         try
         {
             return PhotoScan.Parse(text);
@@ -157,6 +118,3 @@ public sealed class ClaudeBoardGamePhotoReader(IConfiguration configuration) : I
         }
     }
 }
-
-// A scan that failed for a reason worth telling the person.
-public sealed class PhotoScanException(string message) : Exception(message);
