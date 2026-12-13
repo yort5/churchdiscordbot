@@ -42,7 +42,11 @@ public sealed class DiceMastersFeature : IBotFeature
     };
     private async Task HandleCardCommandAsync(SocketSlashCommand command)
     {
-        var query = (string)command.Data.Options.First(o => o.Name == "query").Value;
+        if (TextOption(command, "query") is not { } query)
+        {
+            await command.RespondAsync("Type a card id or name after `/card`, e.g. `/card colossus`.", ephemeral: true);
+            return;
+        }
         var catalog = _catalog.Value;
 
         if (catalog.TryGetValue(query.Trim(), out var exactMatch))
@@ -72,6 +76,15 @@ public sealed class DiceMastersFeature : IBotFeature
         }
     }
 
+    // The text option by its name - or, from an older registration of the
+    // command whose option had another name, the first text option there is.
+    private static string? TextOption(SocketSlashCommand command, string name)
+    {
+        var option = command.Data.Options.FirstOrDefault(o => o.Name == name)
+            ?? command.Data.Options.FirstOrDefault(o => o.Value is string);
+        return option?.Value is string { Length: > 0 } text ? text : null;
+    }
+
     public static Embed BuildCardEmbed(DiceMastersCard card) =>
         new EmbedBuilder()
             .WithTitle(card.Name)
@@ -83,7 +96,11 @@ public sealed class DiceMastersFeature : IBotFeature
 
     private async Task HandleTeamCommandAsync(SocketSlashCommand command)
     {
-        var link = (string)command.Data.Options.First(o => o.Name == "link").Value;
+        if (TextOption(command, "link") is not { } link)
+        {
+            await command.RespondAsync("Paste a Teambuilder link after `/team`.", ephemeral: true);
+            return;
+        }
         var entries = TeamLinkCodec.Decode(link);
 
         if (entries.Count == 0)
