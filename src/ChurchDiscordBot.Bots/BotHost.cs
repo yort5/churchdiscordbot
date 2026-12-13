@@ -137,9 +137,33 @@ public sealed class BotHost
             }));
     }
 
+    // Something from Discord that no feature of this bot handles - usually a
+    // command an older version registered that Discord hasn't forgotten yet.
+    // Logged, and answered so the person doesn't just see "did not respond".
+    private async Task UnknownAsync(string kind, string name, SocketInteraction? reply)
+    {
+        _logger.LogWarning("Bot {Bot}: no feature handles {Kind} \"{Name}\" (this bot has: {Known})",
+            Context.Name, kind, name, string.Join(", ", _byCommand.Keys));
+        if (reply is { HasResponded: false })
+            try
+            {
+                await reply.RespondAsync("I don't know that one any more - it may be left over from an older version of me. " +
+                    "Discord can take up to an hour to catch up; try again later.", ephemeral: true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Bot {Bot}: couldn't answer an unknown {Kind}", Context.Name, kind);
+            }
+    }
+
     private async Task OnSlashCommandAsync(SocketSlashCommand command)
     {
-        if (!_byCommand.TryGetValue(command.Data.Name, out var feature)) return;
+        _logger.LogInformation("Bot {Bot}: /{Command} from {User} in {Guild}", Context.Name, command.Data.Name, command.User.Username, command.GuildId);
+        if (!_byCommand.TryGetValue(command.Data.Name, out var feature))
+        {
+            await UnknownAsync("command", command.Data.Name, command);
+            return;
+        }
         try
         {
             await feature.HandleAsync(command, Context);
@@ -154,7 +178,12 @@ public sealed class BotHost
 
     private async Task OnMessageCommandAsync(SocketMessageCommand command)
     {
-        if (!_byCommand.TryGetValue(command.Data.Name, out var feature)) return;
+        _logger.LogInformation("Bot {Bot}: \"{Command}\" from {User} in {Guild}", Context.Name, command.Data.Name, command.User.Username, command.GuildId);
+        if (!_byCommand.TryGetValue(command.Data.Name, out var feature))
+        {
+            await UnknownAsync("menu command", command.Data.Name, command);
+            return;
+        }
         try
         {
             await feature.MessageCommandAsync(command, Context);
@@ -170,7 +199,11 @@ public sealed class BotHost
     private async Task OnSelectMenuAsync(SocketMessageComponent menu)
     {
         var commandName = menu.Data.CustomId.Split(':')[0];
-        if (!_byCommand.TryGetValue(commandName, out var feature)) return;
+        if (!_byCommand.TryGetValue(commandName, out var feature))
+        {
+            await UnknownAsync("menu", menu.Data.CustomId, menu);
+            return;
+        }
         try
         {
             await feature.SelectMenuAsync(menu, Context);
@@ -186,7 +219,11 @@ public sealed class BotHost
     private async Task OnButtonAsync(SocketMessageComponent button)
     {
         var commandName = button.Data.CustomId.Split(':')[0];
-        if (!_byCommand.TryGetValue(commandName, out var feature)) return;
+        if (!_byCommand.TryGetValue(commandName, out var feature))
+        {
+            await UnknownAsync("button", button.Data.CustomId, button);
+            return;
+        }
         try
         {
             await feature.ButtonAsync(button, Context);
@@ -202,7 +239,11 @@ public sealed class BotHost
     private async Task OnModalAsync(SocketModal modal)
     {
         var commandName = modal.Data.CustomId.Split(':')[0];
-        if (!_byCommand.TryGetValue(commandName, out var feature)) return;
+        if (!_byCommand.TryGetValue(commandName, out var feature))
+        {
+            await UnknownAsync("form", modal.Data.CustomId, modal);
+            return;
+        }
         try
         {
             await feature.ModalAsync(modal, Context);
@@ -219,7 +260,11 @@ public sealed class BotHost
 
     private async Task OnAutocompleteAsync(SocketAutocompleteInteraction interaction)
     {
-        if (!_byCommand.TryGetValue(interaction.Data.CommandName, out var feature)) return;
+        if (!_byCommand.TryGetValue(interaction.Data.CommandName, out var feature))
+        {
+            await UnknownAsync("autocomplete", interaction.Data.CommandName, null);
+            return;
+        }
         try
         {
             await feature.AutocompleteAsync(interaction, Context);
