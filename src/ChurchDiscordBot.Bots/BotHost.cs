@@ -127,6 +127,7 @@ public sealed class BotHost
         {
             _logger.LogError(ex, "Bot {Bot}: failed to register slash commands", Context.Name);
         }
+        await RemoveOldServerCommandsAsync();
 
         foreach (var feature in _features)
             _background.Add(Task.Run(async () =>
@@ -135,6 +136,30 @@ public sealed class BotHost
                 catch (OperationCanceledException) { }
                 catch (Exception ex) { _logger.LogError(ex, "Bot {Bot}: {Feature} stopped", Context.Name, feature.Id); }
             }));
+    }
+
+    // Commands an older version registered in one server only (not globally)
+    // stay in Discord's menus until removed, and using one fails - the global
+    // registration above doesn't touch them. So clear every server's own list,
+    // apart from the DevGuildId server, whose list is the current one.
+    private async Task RemoveOldServerCommandsAsync()
+    {
+        foreach (var guild in Client.Guilds)
+        {
+            if (guild.Id == _options.DevGuildId) continue;
+            try
+            {
+                var old = await Client.Rest.GetGuildApplicationCommands(guild.Id);
+                if (old.Count == 0) continue;
+                await Client.Rest.BulkOverwriteGuildCommands([], guild.Id);
+                _logger.LogInformation("Bot {Bot}: removed old commands from server {Guild} ({Id}): {Commands}",
+                    Context.Name, guild.Name, guild.Id, string.Join(", ", old.Select(c => c.Name)));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Bot {Bot}: couldn't check server {Guild}'s old commands", Context.Name, guild.Id);
+            }
+        }
     }
 
     // Something from Discord that no feature of this bot handles - usually a
