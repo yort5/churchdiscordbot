@@ -52,6 +52,8 @@ public static class DiscordBotsRegistration
         services.AddSingleton<IBoardGamePhotoReader, ClaudeBoardGamePhotoReader>();
         services.AddSingleton(_ => new GamePhotoScans(TimeProvider.System));
         services.AddSingleton<IBotFeature, MembersFeature>();
+        services.AddSingleton<IBotFeature, CharitiesFeature>();
+        services.AddSingleton<CharityStore>();
         services.AddSingleton<MemberDirectoryStore>();
         services.AddSingleton(_ => new VerificationCodes(TimeProvider.System));
         services.AddSingleton<IEmailSender, SmtpEmailSender>();

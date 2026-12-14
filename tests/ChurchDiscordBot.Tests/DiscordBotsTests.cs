@@ -22,6 +22,7 @@ public class DiscordBotsTests
         new RadioFeature(new NoHttp()),
         new GameLibraryFeature(new GameLibraryStore(new MemoryBotDataStore()), new NoClaude(), new GamePhotoScans(TimeProvider.System), new NoHttp()),
         new MembersFeature(new MemberDirectoryStore(new MemoryBotDataStore()), new VerificationCodes(TimeProvider.System), new NoEmail()),
+        new CharitiesFeature(new CharityStore(new MemoryBotDataStore())),
     ];
 
     private sealed class NoClaude : IBoardGamePhotoReader
@@ -70,10 +71,11 @@ public class DiscordBotsTests
             ["DiscordBots:church:Features:0"] = "radio",
             ["DiscordBots:church:Features:1"] = "game-library",
             ["DiscordBots:church:Features:2"] = "members",
+            ["DiscordBots:church:Features:3"] = "charities",
             ["DiscordBots:boardgames:Features:0"] = "game-library",
             ["DiscordBots:dicefight:Features:0"] = "dicemasters",
         });
-        Assert.Equal(["Find board games", "games", "introduce", "verify", "whois"], Host("church", config).Commands.Keys.Order(StringComparer.Ordinal)); // radio has no commands
+        Assert.Equal(["Find board games", "charity", "games", "introduce", "verify", "whois"], Host("church", config).Commands.Keys.Order(StringComparer.Ordinal)); // radio has no commands
         Assert.Equal(["Find board games", "games"], Host("boardgames", config).Commands.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(["Find Dice Masters cards", "card", "scan-cards", "team"], Host("dicefight", config).Commands.Keys.Order(StringComparer.Ordinal));
         Assert.IsType<GameLibraryFeature>(Host("church", config).Commands["games"]);

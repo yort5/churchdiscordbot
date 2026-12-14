@@ -15,6 +15,7 @@ Cloud Run service.
 | `dicemasters` | `/card`, `/team`, `/scan-cards`, and **Find Dice Masters cards** in a message's Apps menu | Dice Masters cards from the community Google Sheet: look one up, list a Team Builder link's cards, or have Claude find the cards in a photo |
 | `radio` | none | Posts each new song a Live365 station plays to channels (not used now) |
 | `members` | `/introduce`, `/verify`, `/whois` | Members give their real name (set as their nickname) and verify their email by signing in with Discord (or an emailed code), earning a role |
+| `charities` | `/charity recommend · list · show · withdraw · remove` | Charities members recommend for giving, and who vouches for each |
 | `game-library` | `/games add · remove · list · available · borrow · return · mine · sell · unsell · forsale · scan`, and **Find board games** in a message's Apps menu | Board games the members own, to lend and sell; Claude reads the games in a photo |
 
 ## Adding a bot
@@ -102,6 +103,16 @@ to register in that one server instantly.
 Implement `IBotFeature` (`BotFeature.cs`) in `Features/`, register it in
 `DiscordBotsRegistration.AddDiscordBots`, and list its `Id` in a bot's
 `Features`. Read settings from `bot.Settings.GetSection("<YourFeature>")`.
+
+- **charities** - `"Charities": { "ManagerRoleIds": [ ... ] }` (the Members
+  feature's manager roles count too). `/charity recommend name: [link:]
+  [why:]` adds a charity, or adds you as another voucher for one already
+  listed (the same name, ignoring case and punctuation); recommending again
+  updates your reason. Additions are announced in the channel. `/charity
+  list [search:]` shows them most-vouched-for first, linked, with who
+  recommends each; `show` has everyone's reasons; `withdraw` takes back your
+  own (a charity nobody recommends any more leaves the list); managers can
+  `remove` one. Saved per server as `discord/charities/<server id>.json`.
 
 - **dicemasters** - `"DiceMasters": { "TeamBuilderUrl": "https://rollinthunder.xyz/teambuilder/", "ScanDailyLimit": 10 }`.
   The cards come from the community's Google Sheet of card stats (the
