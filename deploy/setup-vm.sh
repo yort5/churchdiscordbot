@@ -30,6 +30,7 @@ DiscordBots__church__PublicUrl=
 DiscordBots__church__Members__VerifiedRoleId=
 DiscordBots__church__Members__ManagerRoleIds__0=
 DiscordBots__dicefight__Token=
+DiscordBots__dicefight__DiceDex__ApiKey=
 ENV
   chmod 600 /etc/churchdiscordbot/bot.env
 fi

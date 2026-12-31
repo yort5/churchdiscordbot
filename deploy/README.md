@@ -85,6 +85,7 @@ in the US (us-central1), Standard storage, the rest as it comes.
    - `DiscordBots__church__Token`, `DiscordBots__church__ClientSecret`, and `DiscordBots__church__PublicUrl` (the verify service's URL)
    - `DiscordBots__church__Members__VerifiedRoleId` and `DiscordBots__church__Members__ManagerRoleIds__0` (`__1`, … for more roles)
    - `DiscordBots__dicefight__Token`: the Dice Masters bot (`/card`, `/team`)
+   - optional: `DiscordBots__dicefight__DiceDex__ApiKey`: the key DiceDex gave for sending its members' trade and friend notifications as direct messages (the `dicedex` feature). Without it the bot sends none.
    - optional: `DiscordBots__boardgames__Token`, `DiscordBots__church__GameLibrary__ManagerRoleIds__0`
    - later, for emailed codes: `DiscordBots__church__Members__Smtp__Host=smtp.gmail.com`, `…__Smtp__UserName=`, `…__Smtp__From=`, `…__Smtp__Password=`
 

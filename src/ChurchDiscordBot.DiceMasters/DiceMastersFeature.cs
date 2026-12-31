@@ -434,6 +434,7 @@ public static class DiceMastersRegistration
         services.AddHostedService<DiceMastersCatalogLoader>();
         services.AddSingleton<ICardPhotoReader, ClaudeCardPhotoReader>();
         services.AddSingleton<IBotFeature, DiceMastersFeature>();
+        services.AddSingleton<IBotFeature, DiceDexFeature>();
         return services;
     }
 }
