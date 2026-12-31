@@ -23,11 +23,13 @@ public class DiceDexTests
     {
         private readonly Queue<HttpResponseMessage> replies = new(replies);
         public List<(HttpMethod Method, string Path, string? Auth, string? Body)> Requests { get; } = [];
+        public List<Uri> Addresses { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             Requests.Add((request.Method, request.RequestUri!.AbsolutePath, request.Headers.Authorization?.ToString(), body));
+            Addresses.Add(request.RequestUri);
             return replies.Count > 0 ? replies.Dequeue() : new HttpResponseMessage(HttpStatusCode.NoContent);
         }
     }
@@ -52,6 +54,70 @@ public class DiceDexTests
         Assert.Equal((1L, "100000000000000002", "trade_new", "DiceDex: trade update", "alex wants to trade with you", "https://dicedex.com/trade/1"),
             (first.Id, first.DiscordUserId, first.Type, first.Title, first.Message, first.Url));
         Assert.Equal(new DateTimeOffset(2026, 12, 31, 16, 8, 31, TimeSpan.Zero), first.CreatedAt);
+    }
+
+    private const string TradeListJson = """
+        {"card":{"code":"IG58","name":"Angela","subtitle":"Odinsdottir","url":"https://dicedex.com/cards/IG58"},
+         "members":[
+           {"username":"alex_p","qty":3,"foil":1,"profile_url":"https://dicedex.com/tools/find-members/alex_p",
+            "trade_list_url":"https://dicedex.com/trade-want/shared/0123456789abcdef"},
+           {"username":"bo","qty":1,"foil":0,"profile_url":"https://dicedex.com/tools/find-members/bo",
+            "trade_list_url":"https://dicedex.com/trade-want/shared/fedcba9876543210"}],
+         "total_members":2}
+        """;
+
+    private static DiceMastersCard Angela => new("IG058", "IG", "Angela", "Odinsdottir", 3, "Fist", "Uncommon", "None", "", "023 143 144", null);
+
+    [Fact]
+    public async Task Trade_Asks_DiceDex_With_The_Card_And_Reads_The_Members()
+    {
+        var dicedex = new FakeDiceDex(Json(TradeListJson));
+        var client = new DiceDexClient(new HttpClient(dicedex), "https://dicedex.com", "test-key-0123456789abcdef");
+
+        var list = await client.TradeListAsync(Angela, default);
+
+        var (method, path, auth, _) = Assert.Single(dicedex.Requests);
+        Assert.Equal((HttpMethod.Get, "/api/bot/trade-list", "Bearer test-key-0123456789abcdef"), (method, path, auth));
+        Assert.Equal("?id=IG058&tb=58ig&name=Angela&subtitle=Odinsdottir", dicedex.Addresses[0].Query);
+        Assert.Equal(("IG58", "https://dicedex.com/cards/IG58"), (list.Card!.Code, list.Card.Url));
+        Assert.Equal(2, list.TotalMembers);
+        Assert.Equal(("alex_p", 3, 1, "https://dicedex.com/trade-want/shared/0123456789abcdef"),
+            (list.Members[0].Username, list.Members[0].Qty, list.Members[0].Foil, list.Members[0].TradeListUrl));
+    }
+
+    [Fact]
+    public void Trade_Lists_Each_Member_With_Their_Profile_And_Trade_List()
+    {
+        var list = JsonSerializer.Deserialize<DiceDexTradeList>(TradeListJson, DiceDexClient.Json)!;
+
+        var embed = DiceMastersFeature.TradeEmbed(Angela, list);
+
+        Assert.Equal("For trade: Angela - Odinsdottir", embed.Title);
+        Assert.Equal("https://dicedex.com/cards/IG58", embed.Url);
+        Assert.Equal(
+            "**alex\\_p** - 3 (1 foil) · [Profile](https://dicedex.com/tools/find-members/alex_p) · [Trade list](https://dicedex.com/trade-want/shared/0123456789abcdef)\n" +
+            "**bo** - 1 · [Profile](https://dicedex.com/tools/find-members/bo) · [Trade list](https://dicedex.com/trade-want/shared/fedcba9876543210)",
+            embed.Description.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void Trade_Says_When_Nobody_Has_It_Or_DiceDex_Does_Not_Know_It()
+    {
+        var nobody = new DiceDexTradeList(new DiceDexTradeCard("IG58", "Angela", "Odinsdottir", "https://dicedex.com/cards/IG58"), [], 0);
+        Assert.Equal("Nobody has it on a public DiceDex Trade list right now.", DiceMastersFeature.TradeEmbed(Angela, nobody).Description);
+
+        var unknown = DiceMastersFeature.TradeEmbed(Angela, new DiceDexTradeList(null, [], 0));
+        Assert.Equal("Angela - Odinsdottir", unknown.Title);
+        Assert.Contains("DiceDex doesn't have this card", unknown.Description);
+    }
+
+    [Fact]
+    public void Trade_Says_How_Many_More_There_Are()
+    {
+        var card = new DiceDexTradeCard("IG58", "Angela", "Odinsdottir", "https://dicedex.com/cards/IG58");
+        var one = new DiceDexTrader("alex", 1, 0, "https://dicedex.com/tools/find-members/alex", "https://dicedex.com/trade-want/shared/ab");
+        var embed = DiceMastersFeature.TradeEmbed(Angela, new DiceDexTradeList(card, [one], 30));
+        Assert.EndsWith("...and 29 more: [Find for Trade on DiceDex](https://dicedex.com/cards/IG58)", embed.Description);
     }
 
     [Fact]

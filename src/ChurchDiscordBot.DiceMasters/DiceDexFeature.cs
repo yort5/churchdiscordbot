@@ -153,6 +153,15 @@ public sealed record DiceDexResult(bool Ok, string? Error, int? Code, bool Perma
     public static DiceDexResult Failed(string error, int? code, bool permanent) => new(false, error, code, permanent);
 }
 
+// The members with a card on a public DiceDex Trade list (GET /api/bot/trade-list, for /trade). Card is null when DiceDex doesn't know
+// the card. At most 25 members, the most copies first; TotalMembers counts them all.
+public sealed record DiceDexTradeList(DiceDexTradeCard? Card, IReadOnlyList<DiceDexTrader> Members, int TotalMembers);
+
+public sealed record DiceDexTradeCard(string Code, string Name, string? Subtitle, string Url);
+
+// Qty is every copy for trade, Foil how many of them are foil. The profile opens for signed-in DiceDex members, the Trade list for anyone.
+public sealed record DiceDexTrader(string Username, int Qty, int Foil, string ProfileUrl, string TradeListUrl);
+
 // DiceDex's bot API (dicedex.com/api/bot): the bot's key in every request, JSON with snake_case names.
 public sealed class DiceDexClient
 {
@@ -185,6 +194,16 @@ public sealed class DiceDexClient
         using var response = await client.PostAsJsonAsync(new Uri(baseUrl, "outbox/claim"), new { limit = 25 }, Json, stop);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<DiceDexClaim>(Json, stop) ?? new DiceDexClaim(null, []);
+    }
+
+    // Who has this card for trade. DiceDex finds it from the sheet's id, Team Builder code, name and subtitle, as for the card links.
+    public async Task<DiceDexTradeList> TradeListAsync(DiceMastersCard card, CancellationToken stop)
+    {
+        static string E(string? text) => Uri.EscapeDataString(text ?? "");
+        var query = $"trade-list?id={E(card.Id)}&tb={E(card.TeamBuilderCode)}&name={E(card.Name)}&subtitle={E(card.Subtitle)}";
+        using var response = await client.GetAsync(new Uri(baseUrl, query), stop);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<DiceDexTradeList>(Json, stop) ?? new DiceDexTradeList(null, [], 0);
     }
 
     // A 409 means the claim ran out first and the message went back in DiceDex's queue; nothing to do.
