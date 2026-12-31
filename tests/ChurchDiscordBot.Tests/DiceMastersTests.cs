@@ -180,6 +180,15 @@ public class DiceMastersTests
         Assert.Equal("`IG058` (58ig)", card.Fields.Single(f => f.Name == "Id").Value);
         Assert.Equal("Level 1: 0 / 2A / 3D\nLevel 2: 1 / 4A / 3D\nLevel 3: 1 / 4A / 4D", card.Fields.Single(f => f.Name.StartsWith("Levels")).Value);
         Assert.Equal("http://www.dicecoalition.com/cardservice/Cards/IG/58large.jpg", card.Thumbnail?.Url);
+        Assert.DoesNotContain(card.Fields, f => f.Name == "DiceDex");
+
+        // With DiceDex's address, the card ends with a link to it there: the sheet's id, its Team Builder code, name and subtitle.
+        var linked = DiceMastersFeature.CardEmbed(catalog.Cards["IG058"], "https://dicedex.com/");
+        Assert.Equal(("DiceDex", "[Open in DiceDex](https://dicedex.com/api/link/card/IG058?tb=58ig&name=Angela&subtitle=Odinsdottir)"),
+            (linked.Fields[^1].Name, linked.Fields[^1].Value));
+        Assert.Equal("https://dev.dicedex.com/api/link/card/X1?tb=1x&name=Ant-Man%20%28Scott%29&subtitle=Tiny%20%26%20Mighty",
+            DiceMastersFeature.DiceDexLink("https://dev.dicedex.com",
+                new DiceMastersCard("X1", "X", "Ant-Man (Scott)", "Tiny & Mighty", 1, "Fist", "Common", "None", "", "", null)));
 
         // A card with a promo printing: asked which, and the answer is used.
         var promoScan = feature.Start(7, new CardPhotoReading([Seen("Angela", "Odinsdottir"), Seen("Belaphoss", "Lord of the Pit")], [], null), null);

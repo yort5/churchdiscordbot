@@ -12,7 +12,8 @@ Cloud Run service.
 
 | Feature id | Commands | What it does |
 |---|---|---|
-| `dicemasters` | `/card`, `/team`, `/scan-cards`, and **Find Dice Masters cards** in a message's Apps menu | Dice Masters cards from the community Google Sheet: look one up, list a Team Builder link's cards, or have Claude find the cards in a photo |
+| `dicemasters` | `/card`, `/team`, `/trade`, `/scan-cards`, and **Find Dice Masters cards** in a message's Apps menu | Dice Masters cards from the community Google Sheet: look one up, list a Team Builder link's cards, find who has one for trade on DiceDex, or have Claude find the cards in a photo |
+| `dicedex` | none | Sends DiceDex (dicedex.com) members their trade updates and friend requests as direct messages, when they've linked Discord there and turned it on |
 | `radio` | none | Posts each new song a Live365 station plays to channels (not used now) |
 | `members` | `/introduce`, `/verify`, `/whois` | Members give their real name (set as their nickname) and verify their email by signing in with Discord (or an emailed code), earning a role |
 | `charities` | `/charity recommend · list · show · withdraw · remove` | Charities members recommend for giving, and who vouches for each |
@@ -120,7 +121,14 @@ Implement `IBotFeature` (`BotFeature.cs`) in `Features/`, register it in
   tab lists. A copy is saved in the bucket (`dicemasters/cards.json`) and
   used if the sheet can't be reached at a start. `/card` finds a card by id
   (`IG058`), Team Builder code (`58ig`) or name, and shows it in full:
-  rarity, cost, energy, affiliation, level stats, ability, picture.
+  rarity, cost, energy, affiliation, level stats, ability, picture, and an
+  **Open in DiceDex** link to the card on DiceDex (the `dicedex` feature's
+  `"DiceDex": { "BaseUrl" }`, `https://dicedex.com` if it isn't set).
+  `/trade card:` finds the card the same way, then asks DiceDex who has it
+  on a public Trade list: each member with their copies (and how many are
+  foil), a link to their DiceDex profile and one to their Trade list. It
+  needs the `dicedex` feature's DiceDex key (`DiceDex:ApiKey`); without one
+  it says the bot isn't connected to DiceDex.
   `/scan-cards photo:` (optional `team_name:`) or **Find Dice Masters
   cards** on a message: Claude copies what's printed on each card, the bot
   matches it to the sheet (set and number, else name, subtitle and cost;
@@ -131,6 +139,13 @@ Implement `IBotFeature` (`BotFeature.cs`) in `Features/`, register it in
   foil) is taken as the set card, and a menu asks which ones are the promo
   version; those then use the promo's id. Scans use the Claude key and count
   against the same daily allowance as board-game scans.
+
+- **dicedex** - `"DiceDex": { "BaseUrl": "https://dicedex.com", "PollSeconds": 20 }`, and the key DiceDex gave as
+  `DiscordBots__dicefight__DiceDex__ApiKey` (a setting on the VM, never committed; without it the feature does nothing). Every 20 seconds
+  it asks DiceDex (`POST /api/bot/outbox/claim`) for messages waiting to be sent, direct-messages each member with a button that opens it
+  on DiceDex, and reports how it went (`POST /api/bot/outbox/{id}/result`). DiceDex never gets the bot's token. Members choose this in
+  DiceDex's Settings, which is also where they see it when Discord wouldn't deliver (they need to share a server with the bot and allow
+  direct messages from its members). A test copy can use `https://dev.dicedex.com` with that site's own key.
 
 ## Layout
 

@@ -14,8 +14,10 @@ namespace ChurchDiscordBot.DiceMasters;
 // "dicemasters": Dice Masters cards, from the community's Google Sheet
 // (DiceMastersCatalog).
 //
-//   /card query          a card by id ("IG058", "58ig") or name
+//   /card query          a card by id ("IG058", "58ig") or name, with a link to it on DiceDex
 //   /team link           the roster of a Team Builder link
+//   /trade card          who has the card on a public DiceDex Trade list, with links to their profile and list (needs the
+//                        dicedex feature's DiceDex key: "DiceDex": { "BaseUrl", "ApiKey" })
 //   /scan-cards photo    Claude reads the cards in a photo, matched to the
 //                        sheet; then a comma-separated list of ids, a Team
 //                        Builder link, or each card in full - their choice
@@ -37,9 +39,11 @@ public sealed class DiceMastersFeature(
     public const string FeatureId = "dicemasters";
     private const string CardCommand = "card";
     private const string TeamCommand = "team";
+    private const string TradeCommand = "trade";
     public const string ScanCommand = "scan-cards";
     public const string ScanMenu = "Find Dice Masters cards";
     public const string DefaultTeamBuilderUrl = "https://rollinthunder.xyz/teambuilder/";
+    public const string DefaultDiceDexUrl = "https://dicedex.com";
 
     public sealed class Settings
     {
@@ -49,6 +53,9 @@ public sealed class DiceMastersFeature(
     }
 
     private static Settings Read(BotContext bot) => bot.Settings.GetSection("DiceMasters").Get<Settings>() ?? new Settings();
+
+    // DiceDex (dicedex.com), for each card's "Open in DiceDex" link: the same site as the dicedex feature's "DiceDex": { "BaseUrl" }.
+    private static string DiceDexUrl(BotContext bot) => bot.Settings["DiceDex:BaseUrl"] is { Length: > 0 } url ? url : DefaultDiceDexUrl;
 
     // A scan's cards, kept a day so its buttons keep working.
     public sealed record CardScan(string Id, ulong UserId, IReadOnlyList<CardMatch> Matches, IReadOnlyList<string> Unreadable,
@@ -87,6 +94,11 @@ public sealed class DiceMastersFeature(
             .AddOption("link", ApplicationCommandOptionType.String, "A Team Builder link (e.g. rollinthunder.xyz/teambuilder)", isRequired: true)
             .Build(),
         new SlashCommandBuilder()
+            .WithName(TradeCommand)
+            .WithDescription("Find who has a Dice Masters card for trade on DiceDex")
+            .AddOption("card", ApplicationCommandOptionType.String, "Card id (e.g. IG058 or 58ig) or name", isRequired: true)
+            .Build(),
+        new SlashCommandBuilder()
             .WithName(ScanCommand)
             .WithDescription("Find the Dice Masters cards in a photo")
             .AddOption("photo", ApplicationCommandOptionType.Attachment, "A photo of the cards - one, a binder page, a team", isRequired: true)
@@ -101,8 +113,9 @@ public sealed class DiceMastersFeature(
 
     public Task HandleAsync(SocketSlashCommand command, BotContext bot) => command.Data.Name switch
     {
-        CardCommand => CardAsync(command),
+        CardCommand => CardAsync(command, bot),
         TeamCommand => TeamAsync(command),
+        TradeCommand => TradeAsync(command, bot),
         ScanCommand => ScanAsync(command,
             command.Data.Options.FirstOrDefault(o => o.Name == "photo")?.Value is IAttachment photo ? [photo] : [],
             TextOption(command, "team_name"), bot),
@@ -127,7 +140,7 @@ public sealed class DiceMastersFeature(
 
     // ---- /card ----
 
-    private async Task CardAsync(SocketSlashCommand command)
+    private async Task CardAsync(SocketSlashCommand command, BotContext bot)
     {
         if (TextOption(command, "query") is not { } query)
         {
@@ -135,11 +148,20 @@ public sealed class DiceMastersFeature(
             return;
         }
         if (!await CardsReadyAsync(command)) return;
-        if (catalog.Find(query) is { } exact)
+        var (card, reply) = Lookup(query);
+        if (card is null)
         {
-            await command.RespondAsync(embed: CardEmbed(exact));
+            await command.RespondAsync(reply, ephemeral: true);
             return;
         }
+        await command.RespondAsync(embed: CardEmbed(card, DiceDexUrl(bot)));
+    }
+
+    // The card a command names: by id or Team Builder code, else the one card whose name (or name and subtitle) has the words.
+    // No card, or several: the reply to send instead.
+    private (DiceMastersCard? Card, string? Reply) Lookup(string query)
+    {
+        if (catalog.Find(query) is { } exact) return (exact, null);
         var typed = CardMatcher.Key(query);
         var matches = catalog.Cards.Values
             .Where(c => CardMatcher.Key(c.Name).Contains(typed) || CardMatcher.Key($"{c.Name} {c.Subtitle}").Contains(typed))
@@ -149,21 +171,18 @@ public sealed class DiceMastersFeature(
         switch (matches.Count)
         {
             case 0:
-                await command.RespondAsync($"No card found matching \"{query}\".", ephemeral: true);
-                break;
+                return (null, $"No card found matching \"{query}\".");
             case 1:
-                await command.RespondAsync(embed: CardEmbed(matches[0]));
-                break;
+                return (matches[0], null);
             default:
                 var names = string.Join('\n', matches.Take(10).Select(c => $"- {c.Name} - {c.Subtitle} (`{c.Id}`)"));
                 var more = matches.Count > 10 ? "\n(and more - try a more specific name, or an id)" : "";
-                await command.RespondAsync($"Several cards match \"{query}\":\n{names}{more}", ephemeral: true);
-                break;
+                return (null, $"Several cards match \"{query}\":\n{names}{more}");
         }
     }
 
-    // A card in full: everything the sheet has on it.
-    public static Embed CardEmbed(DiceMastersCard card)
+    // A card in full: everything the sheet has on it, then (given DiceDex's address) a link to the card on DiceDex.
+    public static Embed CardEmbed(DiceMastersCard card, string? diceDexUrl = null)
     {
         var embed = new EmbedBuilder()
             .WithTitle(card.Name)
@@ -187,8 +206,84 @@ public sealed class DiceMastersFeature(
                 string.Join('\n', card.Levels.Select((l, i) => $"Level {i + 1}: {l.Fielding} / {l.Attack}A / {l.Defense}D")));
         embed.AddField("Ability", string.IsNullOrWhiteSpace(card.Ability) ? "(no ability text)" : Truncate(card.Ability, 1024));
         if (card.ImageUrl is { } image) embed.WithThumbnailUrl(image);
+        if (diceDexUrl is { Length: > 0 }) embed.AddField("DiceDex", $"[Open in DiceDex]({DiceDexLink(diceDexUrl, card)})");
         return embed.Build();
     }
+
+    // A card's page on DiceDex. DiceDex finds the card from the sheet's id - or its Team Builder code, or its name and subtitle,
+    // which go along in case DiceDex numbers it differently - and opens its page (or its Cards page, if it doesn't know it).
+    public static string DiceDexLink(string diceDexUrl, DiceMastersCard card) =>
+        $"{diceDexUrl.TrimEnd('/')}/api/link/card/{Uri.EscapeDataString(card.Id)}?tb={Uri.EscapeDataString(card.TeamBuilderCode)}" +
+        $"&name={Uri.EscapeDataString(card.Name)}&subtitle={Uri.EscapeDataString(card.Subtitle)}";
+
+    // ---- /trade ----
+
+    private async Task TradeAsync(SocketSlashCommand command, BotContext bot)
+    {
+        if (TextOption(command, "card") is not { } query)
+        {
+            await command.RespondAsync("Type a card id or name after `/trade`, e.g. `/trade colossus`.", ephemeral: true);
+            return;
+        }
+        if (!await CardsReadyAsync(command)) return;
+        var (card, reply) = Lookup(query);
+        if (card is null)
+        {
+            await command.RespondAsync(reply, ephemeral: true);
+            return;
+        }
+        if (bot.Settings["DiceDex:ApiKey"] is not { Length: > 0 } key)
+        {
+            await command.RespondAsync("Trade lists come from DiceDex, and this bot isn't connected to it.", ephemeral: true);
+            return;
+        }
+        await command.DeferAsync();
+        DiceDexTradeList list;
+        try
+        {
+            list = await new DiceDexClient(http.CreateClient(), DiceDexUrl(bot), key).TradeListAsync(card, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            bot.Logger.LogWarning(ex, "Bot {Bot}: /trade couldn't get DiceDex's trade lists.", bot.Name);
+            await command.FollowupAsync("Couldn't reach DiceDex just now - try again in a minute.");
+            return;
+        }
+        await command.FollowupAsync(embed: TradeEmbed(card, list));
+    }
+
+    // /trade's answer: the members with the card on a public DiceDex Trade list, the most copies first, each with their profile and list.
+    public static Embed TradeEmbed(DiceMastersCard card, DiceDexTradeList list)
+    {
+        var embed = new EmbedBuilder().WithColor(new Color(0x25, 0x63, 0xEB));
+        if (list.Card is not { } found)
+            return embed.WithTitle(Truncate($"{card.Name} - {card.Subtitle}", 256))
+                .WithDescription("DiceDex doesn't have this card, so it isn't on anyone's Trade list there.").Build();
+        embed.WithTitle(Truncate($"For trade: {found.Name}{(string.IsNullOrEmpty(found.Subtitle) ? "" : $" - {found.Subtitle}")}", 256))
+            .WithFooter("DiceDex members with a public Trade list. A profile opens for signed-in DiceDex members, a Trade list for anyone.");
+        if (SafeUrl(found.Url) is { } cardUrl) embed.WithUrl(cardUrl);
+        if (list.Members.Count == 0)
+            return embed.WithDescription("Nobody has it on a public DiceDex Trade list right now.").Build();
+        var text = new StringBuilder();
+        var shown = 0;
+        foreach (var m in list.Members)
+        {
+            var links = string.Join(" · ", new[] { Link("Profile", m.ProfileUrl), Link("Trade list", m.TradeListUrl) }.OfType<string>());
+            var line = $"**{Format.Sanitize(m.Username)}** - {m.Qty}{(m.Foil > 0 ? $" ({m.Foil} foil)" : "")}{(links.Length > 0 ? $" · {links}" : "")}";
+            if (text.Length + line.Length + 40 > 4000) break;
+            text.AppendLine(line);
+            shown++;
+        }
+        var more = Math.Max(list.TotalMembers, list.Members.Count) - shown;
+        if (more > 0) text.Append(SafeUrl(found.Url) is { } url ? $"...and {more} more: [Find for Trade on DiceDex]({url})" : $"...and {more} more on DiceDex");
+        return embed.WithDescription(text.ToString().TrimEnd()).Build();
+    }
+
+    // An https address, with brackets escaped so it can sit in a [label](link).
+    private static string? SafeUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps ? u.AbsoluteUri.Replace("(", "%28").Replace(")", "%29") : null;
+
+    private static string? Link(string label, string? url) => SafeUrl(url) is { } safe ? $"[{label}]({safe})" : null;
 
     // ---- /team ----
 
@@ -364,7 +459,7 @@ public sealed class DiceMastersFeature(
                     "change them in the Team Builder.", ephemeral: true);
                 break;
             case "cards":
-                var embeds = found.Select(f => CardEmbed(f.Card)).ToList();
+                var embeds = found.Select(f => CardEmbed(f.Card, DiceDexUrl(bot))).ToList();
                 for (var i = 0; i < embeds.Count; i += 10)
                 {
                     var batch = embeds.Skip(i).Take(10).ToArray();
@@ -434,6 +529,7 @@ public static class DiceMastersRegistration
         services.AddHostedService<DiceMastersCatalogLoader>();
         services.AddSingleton<ICardPhotoReader, ClaudeCardPhotoReader>();
         services.AddSingleton<IBotFeature, DiceMastersFeature>();
+        services.AddSingleton<IBotFeature, DiceDexFeature>();
         return services;
     }
 }
